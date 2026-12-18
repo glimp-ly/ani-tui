@@ -12,6 +12,7 @@
 // ============================================================
 
 mod app;
+mod discord;
 mod config;
 mod cover;
 mod logger;
@@ -188,6 +189,18 @@ async fn run_tui() -> Result<()> {
     // — Cargar configuración e historial de ~/.config/ani-tui/ —
     let (config_dir, user_config, history) = storage::init_and_load();
 
+    let discord_rpc = if user_config.discord_rpc_enabled {
+        match std::env::var("ANI_TUI_DISCORD_APP_ID") {
+            Ok(app_id) if !app_id.trim().is_empty() => Some(discord::DiscordRpc::start(app_id)),
+            _ => {
+                logger::log_warn("discord", "RPC desactivado: falta ANI_TUI_DISCORD_APP_ID");
+                None
+            }
+        }
+    } else {
+        None
+    };
+
     // — Inicializar estado de la aplicación —
     let mut app = App::new();
     app.init_storage(config_dir, user_config, history);
@@ -202,7 +215,7 @@ async fn run_tui() -> Result<()> {
     loop {
         // — Procesar mensajes de tareas asíncronas antes de renderizar —
         while let Ok(event) = rx.try_recv() {
-            handle_app_event(&mut app, event);
+            handle_app_event(&mut app, event, discord_rpc.as_ref());
         }
 
         // — Disparar descarga de portada pendiente tras debounce —
@@ -297,6 +310,11 @@ async fn run_tui() -> Result<()> {
 
 /// Eventos que las tareas asíncronas envían al event loop principal.
 enum AppEvent {
+    DiscordUpdate {
+        title: String,
+        episode: u32,
+        cover_url: Option<String>,
+    },
     /// Resultados de búsqueda recibidos
     SearchResults {
         animes: Vec<structs::Anime>,
@@ -345,8 +363,13 @@ fn spawn_cover_fetch(tx: &UnboundedSender<AppEvent>, url: String) {
 }
 
 /// Procesa un evento de tarea asíncrona y actualiza el estado de la app.
-fn handle_app_event(app: &mut App, event: AppEvent) {
+fn handle_app_event(app: &mut App, event: AppEvent, discord_rpc: Option<&discord::DiscordRpc>) {
     match event {
+        AppEvent::DiscordUpdate { title, episode, cover_url } => {
+            if let Some(rpc) = discord_rpc {
+                rpc.update(title, episode, cover_url);
+            }
+        }
         AppEvent::SearchResults { animes, page, total_pages, query } => {
             if animes.is_empty() {
                 app.set_error(format!("No se encontraron resultados para \"{}\"", query));
@@ -682,8 +705,8 @@ fn launch_selected_source(
         None
     };
 
-    let (anime_slug, episode_number) = match (&app.selected_anime, &app.selected_episode) {
-        (Some(anime), Some(ep)) => (anime.slug.clone(), ep.number),
+    let (anime_slug, episode_number, anime_title, cover_url) = match (&app.selected_anime, &app.selected_episode) {
+        (Some(anime), Some(ep)) => (anime.slug.clone(), ep.number, anime.title.clone(), anime.cover_url.clone()),
         _ => return,
     };
 
@@ -700,6 +723,18 @@ fn launch_selected_source(
 
     tokio::spawn(async move {
         let result = player::play_source_async(&source, options).await;
+
+        if matches!(
+            &result,
+            player::PlayResult::LaunchedMpv { .. } | player::PlayResult::LaunchedBrowser { .. }
+        ) {
+            let _ = tx.send(AppEvent::DiscordUpdate {
+                title: anime_title,
+                episode: episode_number,
+                cover_url,
+            });
+        }
+
         let _ = tx.send(AppEvent::PlayFinished(result));
     });
 }
