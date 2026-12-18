@@ -93,6 +93,33 @@ sudo cp target/release/ani-tui /usr/local/bin/
 
 ---
 
+## Configuración
+
+### Discord Rich Presence
+
+ani-tui permite mostrar el anime y episodio que estás reproduciendo en tu perfil de Discord.
+
+Para habilitar esta función:
+
+1. Crea una aplicación en el [Discord Developer Portal](https://discord.com/developers/applications).
+2. Copia su Application ID.
+3. Configura la variable de entorno `ANI_TUI_DISCORD_APP_ID` con ese ID antes de iniciar ani-tui.
+
+Si la variable no está configurada, Discord Rich Presence permanece desactivado y ani-tui sigue funcionando normalmente.
+
+La opción `discord_rpc_enabled` permite activar o desactivar la integración desde `config.json`. Está habilitada por defecto.
+
+Ejemplo:
+
+```json
+{
+  "discord_rpc_enabled": true
+}
+```
+
+No incluyas tu Application ID personal en archivos del repositorio.
+
+---
 ## Uso
 
 ### TUI interactiva (por defecto)

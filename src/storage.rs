@@ -19,6 +19,8 @@ const HISTORY_FILE_NAME: &str = "history.json";
 pub struct UserConfig {
     /// Reanudar automáticamente desde el minuto guardado en mpv.
     pub resume_playback: bool,
+    /// Habilita Discord Rich Presence.
+    pub discord_rpc_enabled: bool,
     /// Porcentaje visto mínimo (50..=100) para marcar un episodio como completado.
     pub completed_threshold_percent: u8,
     /// Número máximo de animes conservados en el historial.
@@ -29,6 +31,7 @@ impl Default for UserConfig {
     fn default() -> Self {
         Self {
             resume_playback: true,
+            discord_rpc_enabled: true,
             completed_threshold_percent: 90,
             max_history_animes: 100,
         }
@@ -99,10 +102,7 @@ impl WatchHistory {
     pub fn preferred_episode(&self, slug: &str, available_numbers: &[u32]) -> Option<u32> {
         let entry = self.get_anime(slug)?;
         let last = entry.last_episode;
-        let is_done = entry
-            .episodes
-            .get(&last)
-            .is_some_and(|p| p.completed);
+        let is_done = entry.episodes.get(&last).is_some_and(|p| p.completed);
 
         if is_done {
             let next = last.saturating_add(1);
@@ -158,7 +158,8 @@ impl WatchHistory {
         let threshold = f64::from(config.completed_threshold_percent.clamp(50, 100)) / 100.0;
         let prev = entry.episodes.get(&episode_number).cloned();
 
-        let effective_duration = duration_secs.or_else(|| prev.as_ref().and_then(|p| p.duration_secs));
+        let effective_duration =
+            duration_secs.or_else(|| prev.as_ref().and_then(|p| p.duration_secs));
         let completed = ended_eof
             || effective_duration
                 .is_some_and(|dur| dur > 30 && (position_secs as f64 / dur as f64) >= threshold);
@@ -256,7 +257,10 @@ pub fn format_duration(total_secs: u64) -> String {
 /// Resuelve `~/.config/ani-tui/` respetando `XDG_CONFIG_HOME`.
 pub fn resolve_config_dir() -> Option<PathBuf> {
     let xdg = std::env::var("XDG_CONFIG_HOME").ok();
-    let home = std::env::var("HOME").ok();
+    let home = std::env::var("HOME")
+        .or_else(|_| std::env::var("USERPROFILE"))
+        .ok();
+
     resolve_config_dir_from(xdg.as_deref(), home.as_deref())
 }
 
@@ -324,7 +328,11 @@ where
         Err(e) => {
             logger::log_warn(
                 "storage",
-                &format!("archivo '{}' inválido ({}), usando valores por defecto", path.display(), e),
+                &format!(
+                    "archivo '{}' inválido ({}), usando valores por defecto",
+                    path.display(),
+                    e
+                ),
             );
             T::default()
         }
@@ -360,7 +368,8 @@ mod tests {
     use super::*;
 
     fn temp_dir(name: &str) -> PathBuf {
-        let p = std::env::temp_dir().join(format!("ani_tui_storage_{}_{}", name, std::process::id()));
+        let p =
+            std::env::temp_dir().join(format!("ani_tui_storage_{}_{}", name, std::process::id()));
         let _ = fs::remove_dir_all(&p);
         fs::create_dir_all(&p).unwrap();
         p
